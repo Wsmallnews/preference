@@ -10,18 +10,21 @@
 @php
     use Filament\Support\Icons\Heroicon;
     use Wsmallnews\Support\Contracts\HasSnIdentifiable;
+    use Wsmallnews\Support\Helpers\FilamentModelHelper;
     use Wsmallnews\Preference\Exceptions\PreferenceException;
+
+    use function Filament\Support\generate_href_html;
 
     if (! $preferencer instanceof HasSnIdentifiable) {
         throw new PreferenceException(get_class($preferencer) . ' model must implement `\Wsmallnews\Support\Contracts\HasSnIdentifiable` interface.');
     }
 
-    // 跳转链接由调用方直传（string|\Closure），未传则不渲染链接（点击分发事件，由调用方监听跳转）
+    // The caller passes the href as a string or closure; without it no link is rendered.
     $rawHrefUrl = $href instanceof \Closure ? $href($preferencer) : $href;
 
-    // panel 语境下未传入链接时，兜底后台资源链接
+    // In a panel, fall back to the resource URL.
     if (blank($rawHrefUrl) && is_in_panel()) {
-        $rawHrefUrl = \Wsmallnews\Support\Helpers\FilamentModelHelper::getUrl($preferencer);
+        $rawHrefUrl = FilamentModelHelper::getUrl($preferencer);
     }
 
     $href = $rawHrefUrl ? (string) $rawHrefUrl : '';
@@ -42,7 +45,7 @@
             'flex items-center gap-4 justify-between group',
         ])
     }}
-    {{ ($tag === 'a') ? \Filament\Support\generate_href_html($href) : '' }}
+    {{ ($tag === 'a') ? generate_href_html($href) : '' }}
     @if ($hasLink && $href === '')
         wire:click.stop="$dispatch('sn-preference-preferencer-click', { preference: {{ $preference->id }} })"
     @endif

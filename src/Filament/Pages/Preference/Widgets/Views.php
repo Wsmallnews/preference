@@ -2,26 +2,29 @@
 
 namespace Wsmallnews\Preference\Filament\Pages\Preference\Widgets;
 
-use Filament\Widgets\Widget;
 use Illuminate\Database\Eloquent\Model;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Reactive;
+use Wsmallnews\Support\Filament\Concerns\HasPanelScopeable;
+use Wsmallnews\Support\Filament\Widgets\Base;
 use Wsmallnews\Support\Livewire\Concerns\CanBeContained;
 use Wsmallnews\Support\Livewire\Concerns\HasProperties;
-use Wsmallnews\Support\Livewire\Concerns\Scopeable;
 
-class Views extends Widget
+class Views extends Base
 {
     use CanBeContained;
+    use HasPanelScopeable;
     use HasProperties;
-    use Scopeable;
 
     #[Reactive]
     public ?Model $record = null;
 
-    /**
-     * preferencer = 用户视角 | preferenceable = 主体视角
-     */
+    /** Actor view or subject view. */
     public string $widgetType = 'preferenceable';
+
+    /** Model class of the subjects; required when the widget shows an actor's records. */
+    #[Locked]
+    public ?string $subjectType = null;
 
     protected int | string | array $columnSpan = 'full';
 

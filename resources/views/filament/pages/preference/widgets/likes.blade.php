@@ -1,9 +1,10 @@
 <x-filament-widgets::widget>
     <livewire:sn-preference-fi-preference-components::likes
         :properties="$this->getProperties()"
-        :scope-type="$scopeType" :scope-id="$scopeId"
+        :scopeable="$scopeable"
         :preferenceable="$preferenceable"
         :preferencer="$preferencer"
+        :subject-type="$subjectType"
         page-name="view-page"
         page-type="paginator"
         :contained="$contained"

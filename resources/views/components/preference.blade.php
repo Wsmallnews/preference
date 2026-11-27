@@ -10,7 +10,10 @@
     use Filament\Support\Icons\Heroicon;
     use Wsmallnews\Support\Contracts\HasSnSubject;
     use Wsmallnews\Support\Contracts\HasSnIdentifiable;
+    use Wsmallnews\Support\Helpers\FilamentModelHelper;
     use Wsmallnews\Preference\Exceptions\PreferenceException;
+
+    use function Filament\Support\generate_href_html;
 
     $preferencer = $preference->preferencer;
     $preferenceable = $preference->preferenceable;
@@ -22,13 +25,12 @@
         throw new PreferenceException(get_class($preferenceable) . ' model must implement `\Wsmallnews\Support\Contracts\HasSnSubject` interface.');
     }
 
-    // 跳转链接由调用方直传（string|\Closure）：闭包优先接收 preferenceable，缺失时接收 preferencer；
-    // 未传则不渲染链接（点击分发事件，由调用方监听跳转）
+    // The caller passes a string or closure; a closure receives the subject, then the actor.
     $rawHrefUrl = $href instanceof \Closure ? $href($preferenceable ?? $preferencer) : $href;
 
-    // panel 语境下未传入链接时，兜底后台资源链接
+    // In a panel, fall back to the resource URL.
     if (blank($rawHrefUrl) && is_in_panel() && filled($preferenceable ?? $preferencer)) {
-        $rawHrefUrl = \Wsmallnews\Support\Helpers\FilamentModelHelper::getUrl($preferenceable ?? $preferencer);
+        $rawHrefUrl = FilamentModelHelper::getUrl($preferenceable ?? $preferencer);
     }
 
     $href = $rawHrefUrl ? (string) $rawHrefUrl : '';
@@ -56,12 +58,12 @@
             'flex flex-col group',
         ])
     }}
-    {{ ($tag === 'a') ? \Filament\Support\generate_href_html($href) : '' }}
+    {{ ($tag === 'a') ? generate_href_html($href) : '' }}
     @if ($hasLink && $href === '')
         wire:click.stop="$dispatch('sn-preference-preference-click', { preference: {{ $preference->id }} })"
     @endif
 >
-    {{-- 上排: preferencer 操作者 --}}
+    {{-- Actor row --}}
     @if ($preferencer)
         <div class="flex items-center gap-4 sn-px sn-pt pb-3">
             <div class="w-8 h-8 rounded-full shrink-0 overflow-hidden bg-gray-100 dark:bg-gray-800">
@@ -124,12 +126,12 @@
         </div>
     @endif
 
-    {{-- 分隔线 --}}
+    {{-- Divider --}}
     @if ($preferencer && $preferenceable)
         <div class="border-t border-gray-200 dark:border-gray-700 mx-4"></div>
     @endif
 
-    {{-- 下排: preferenceable 被操作对象 --}}
+    {{-- Subject row --}}
     @if ($preferenceable)
         <div class="flex items-center gap-4 sn-px py-3">
             <div class="w-9 h-9 shrink-0 overflow-hidden rounded-md bg-gray-100 dark:bg-gray-800">
@@ -162,7 +164,7 @@
                 @endif
             </div>
 
-            {{-- 下排右侧占位，和上排时间区域宽度对齐 --}}
+            {{-- Spacer aligned with the actor timestamp --}}
             <div class="w-[44px] shrink-0"></div>
         </div>
     @endif
