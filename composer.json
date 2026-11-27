@@ -28,6 +28,10 @@
         "spatie/laravel-package-tools": "^1.15.0",
         "wsmallnews/support": "^1.0"
     },
+    "suggest": {
+        "wsmallnews/user": "Provides the default user identity for the user* convenience relations",
+        "wsmallnews/member": "Provides the member identity for the member* convenience relations"
+    },
     "require-dev": {
         "larastan/larastan": "^2.0 || ^3.0",
         "laravel/pint": "^1.0",
@@ -64,10 +68,7 @@
         "laravel": {
             "providers": [
                 "Wsmallnews\\Preference\\PreferenceServiceProvider"
-            ],
-            "aliases": {
-                "Preference": "Wsmallnews\\Preference\\Facades\\Preference"
-            }
+            ]
         }
     },
     "config": {

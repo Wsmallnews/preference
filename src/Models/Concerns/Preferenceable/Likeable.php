@@ -2,75 +2,44 @@
 
 namespace Wsmallnews\Preference\Models\Concerns\Preferenceable;
 
-use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
-use Wsmallnews\Member\Support\Utils as MemberUtils;
-use Wsmallnews\Preference\Support\Utils as PreferenceUtils;
-use Wsmallnews\User\Support\Utils as UserUtils;
+use Wsmallnews\Preference\Features\State\InteractionRecorder;
+use Wsmallnews\Preference\Models\Concerns\InteractsWithActorModels;
+use Wsmallnews\Preference\Support\Utils;
 
 trait Likeable
 {
-    /**
-     * 是否被 $preferencer 喜欢
-     */
+    use InteractsWithActorModels;
+
     public function isLikedBy(Model $preferencer): bool
     {
-        return $this->likes()
+        return $this->likeRecords()
+            ->scopeTenant()
             ->withPreferencer($preferencer)
-            ->snScope($this->getScopeType(), $this->getScopeId())
             ->exists();
     }
 
-    /**
-     * 返回 $this 被喜欢过的用户列表 仅 preferencer_type 仅 UserModel 类型
-     */
+    /** @param class-string<Model> $actorModel */
+    public function likersFor(string $actorModel): MorphToMany
+    {
+        return $this->actorsFor($actorModel, InteractionRecorder::LIKE);
+    }
+
     public function userLikers(): MorphToMany
     {
-        return $this->morphToMany(
-            UserUtils::getUserModel(),           // 目标模型
-            'preferenceable',         // 多态关联名
-            app(PreferenceUtils::getPreferenceModel())->getTable(),            // 中间表名
-            'preferenceable_id',      // 中间表的外键（指向当前模型）
-            'preferencer_id'         // 中间表的另一个外键
-        )
-            ->wherePivot('preferencer_type', (new (UserUtils::getUserModel()))->getMorphClass())  // 过滤评论发布者类型
-            ->wherePivot('type', '=', 'like')      // 过滤 preference 类类型
-            ->withPivot('preferencer_type', 'options')         // 带上 preference 的其他信息
-            ->withTimestamps();               // 时间戳
+        return $this->subjectActors($this->actorModel('user'), InteractionRecorder::LIKE);
     }
 
-    /**
-     * 返回 $this 被喜欢过的用户列表 仅 preferencer_type 仅 MemberModel 类型
-     */
     public function memberLikers(): MorphToMany
     {
-        return $this->morphToMany(
-            MemberUtils::getMemberModel(),           // 目标模型
-            'preferenceable',         // 多态关联名
-            app(PreferenceUtils::getPreferenceModel())->getTable(),            // 中间表名
-            'preferenceable_id',      // 中间表的外键（指向当前模型）
-            'preferencer_id'         // 中间表的另一个外键
-        )
-            ->wherePivot('preferencer_type', (new (MemberUtils::getMemberModel()))->getMorphClass())  // 过滤评论发布者类型
-            ->wherePivot('type', '=', 'like')      // 过滤 preference 类类型
-            ->withPivot('preferencer_type', 'options')         // 带上 preference 的其他信息
-            ->withTimestamps();               // 时间戳
+        return $this->subjectActors($this->actorModel('member'), InteractionRecorder::LIKE);
     }
 
-    /**
-     * likes 关联
-     */
-    public function likes(): MorphMany
+    public function likeRecords(): MorphMany
     {
-        return $this->preferences()->withType('like');
+        return $this->morphMany(Utils::getPreferenceModel(), 'preferenceable')
+            ->withType(InteractionRecorder::LIKE);
     }
-
-    // protected function totalLikers(): Attribute
-    // {
-    //     return Attribute::get(function () {
-    //         return $this->likers()->count() ?? 0;
-    //     });
-    // }
 }

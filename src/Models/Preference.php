@@ -16,16 +16,46 @@ class Preference extends SupportModel
 
     protected $casts = [
         'options' => 'json',
+        'last_occurred_at' => 'datetime',
     ];
 
-    public function preferencer(): MorphTo
+    /** Every creation path gets a key, so the unique index always applies. */
+    protected static function booted(): void
     {
-        return $this->morphTo();
+        static::saving(function (self $record): void {
+            if (blank($record->dedupe_key)) {
+                $record->dedupe_key = static::dedupeKeyFor(
+                    $record->team_id,
+                    $record->type,
+                    $record->preferencer_type,
+                    $record->preferencer_id,
+                    $record->preferenceable_type,
+                    $record->preferenceable_id,
+                );
+            }
+        });
     }
 
-    public function preferenceable(): MorphTo
-    {
-        return $this->morphTo();
+    /**
+     * The scope pair is left out on purpose: it is the subject's partition at
+     * write time, not part of who interacted with what.
+     */
+    public static function dedupeKeyFor(
+        mixed $tenantId,
+        mixed $type,
+        mixed $actorType,
+        mixed $actorId,
+        mixed $targetType,
+        mixed $targetId,
+    ): string {
+        return hash('sha256', implode('|', [
+            $tenantId ?? 0,
+            $type ?? '',
+            $actorType ?? '',
+            $actorId ?? 0,
+            $targetType ?? '',
+            $targetId ?? 0,
+        ]));
     }
 
     public function scopeWithType($query, string $type)
@@ -36,21 +66,37 @@ class Preference extends SupportModel
     public function scopeWithPreferencer($query, $preferencer)
     {
         return $query->where('preferencer_type', $preferencer->getMorphClass())
-            ->where('preferencer_id', $preferencer->id);
+            ->where('preferencer_id', $preferencer->getKey());
     }
 
     public function scopeWithPreferenceable($query, $preferenceable)
     {
         return $query->where('preferenceable_type', $preferenceable->getMorphClass())
-            ->where('preferenceable_id', $preferenceable->id);
+            ->where('preferenceable_id', $preferenceable->getKey());
     }
 
     public function scopeWithPreferenceType($query, $preferenceable)
     {
-        $preferenceType = is_object($preferenceable) ?
-            $preferenceable->getMorphClass() : app($preferenceable)->getMorphClass();
+        $preferenceType = is_object($preferenceable)
+            ? $preferenceable->getMorphClass()
+            : app($preferenceable)->getMorphClass();
 
         return $query->where('preferenceable_type', $preferenceType);
+    }
+
+    public function scopeLatestOccurred($query)
+    {
+        return $query->orderByDesc('last_occurred_at');
+    }
+
+    public function preferencer(): MorphTo
+    {
+        return $this->morphTo();
+    }
+
+    public function preferenceable(): MorphTo
+    {
+        return $this->morphTo();
     }
 
     public function team(): BelongsTo

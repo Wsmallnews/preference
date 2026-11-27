@@ -5,18 +5,12 @@ declare(strict_types=1);
 namespace Wsmallnews\Preference\Support;
 
 use Wsmallnews\Preference\Exceptions\PreferenceException;
-use Wsmallnews\Support\Data\ScopeableContext;
-use Wsmallnews\Support\Exceptions\InvalidScopeException;
-use Wsmallnews\Support\Support\Utils as SupportUtils;
+use Wsmallnews\Preference\Models\Preference;
 
-/**
- * Utility class for Preference package configuration and helpers.
- */
+/** Configuration access for the preference package. */
 class Utils
 {
     /**
-     * Get configuration value.
-     *
      * @param  string|null  $name  Configuration key (dot notation)
      * @param  mixed  $default  Default value if not found
      */
@@ -28,65 +22,9 @@ class Utils
     }
 
     /**
-     * Get scopeable configuration as ScopeableContext object.
-     *
-     *
-     * @param  string|null  $key  实例键（null = main 默认实例）
-     *
-     * @throws PreferenceException
-     */
-    public static function getScopeableContext(?string $key = null): ScopeableContext
-    {
-        try {
-            return SupportUtils::getScopeFromInstances('sn-preference.scopeables', $key);
-        } catch (InvalidScopeException $e) {
-            throw new PreferenceException('Scopeable configuration error. ' . $e->getMessage());
-        }
-    }
-
-    /**
-     * Get scopeable array.
-     *
-     * @param  string|null  $key  实例键（null = main 默认实例）
-     * @return array{scope_type: string, scope_id: int}
-     *
-     * @throws PreferenceException
-     */
-    public static function getScopeable(?string $key = null): array
-    {
-        return self::getScopeableContext($key)->toArray();
-    }
-
-    /**
-     * Get scope type.
-     *
-     *
-     * @param  string|null  $key  实例键（null = main 默认实例）
-     *
-     * @throws PreferenceException
-     */
-    public static function getScopeType(?string $key = null): string
-    {
-        return self::getScopeableContext($key)->scopeType;
-    }
-
-    /**
-     * Get scope ID.
-     *
-     *
-     * @param  string|null  $key  实例键（null = main 默认实例）
-     *
-     * @throws PreferenceException
-     */
-    public static function getScopeId(?string $key = null): int
-    {
-        return self::getScopeableContext($key)->scopeId;
-    }
-
-    /**
      * Get model class by name.
      *
-     * @param  string  $name  Model name (e.g., 'post', 'navigation')
+     * @param  string  $name  Model name (e.g. 'preference')
      * @param  bool  $shouldException  Whether to throw exception if not found
      *
      * @throws PreferenceException
@@ -103,20 +41,26 @@ class Utils
     }
 
     /**
-     * Get Comment model class.
+     * @return class-string<Preference>
      *
-     * @return string Models\Comment
+     * @throws PreferenceException
      */
     public static function getPreferenceModel(): string
     {
-        return self::getModel('preference');
+        $model = self::getModel('preference');
+
+        if (! is_string($model) || ! class_exists($model)) {
+            throw new PreferenceException('sn-preference.models.preference must be an existing class.');
+        }
+
+        if ($model !== Preference::class && ! is_subclass_of($model, Preference::class)) {
+            throw new PreferenceException('sn-preference.models.preference must extend ' . Preference::class . '.');
+        }
+
+        return $model;
     }
 
-    /**
-     * Get file directory path with optional type and date.
-     *
-     * @param  string|null  $type  Directory type
-     */
+    /** Get file directory path with optional type and date. */
     public static function getFileDirectory(?string $type = null): string
     {
         return self::getConfig('file_directory', 'sn/preference/') . ($type ? $type . '/' : '') . date('Ymd');

@@ -3,25 +3,25 @@
 use Wsmallnews\Preference\Models;
 
 return [
-    /**
-     * Scopeable 实例声明（main 为默认实例，必须存在；差异实例按需在此声明，
-     * 并在 panel_register 条目中以 'scopeable' => '实例键' 显式引用）
-     */
-    'scopeables' => [
-        'main' => [
-            'scope_type' => 'sn-preference',
-            'scope_id' => 0,
-        ],
-    ],
-
-    /**
-     * Custom models
+    /*
+     * A replacement model must extend Models\Preference.
      */
     'models' => [
         'preference' => Models\Preference::class,
     ],
 
-    /**
+    /*
+     * Identifiable actor classes backing the convenience relations
+     * (userLikers(), memberFollowers(), ...). Null means "resolve at runtime"
+     * via ActorRegistry::register() or the site auth user. A missing class
+     * only throws when the matching convenience relation is actually used.
+     */
+    'actor_models' => [
+        'user' => null,
+        'member' => null,
+    ],
+
+    /*
      * Base file directory, will automatically append current date (used only for filament default upload component)
      */
     'file_directory' => 'sn/preference/',

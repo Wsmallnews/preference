@@ -16,17 +16,21 @@ return new class extends Migration
             $table->string('scope_type')->nullable()->comment('范围类型');
             $table->unsignedBigInteger('scope_id')->default(0)->comment('范围');
 
-            $table->string('type')->nullable()->comment('偏好类型:like=喜欢,view=浏览记录等');
+            $table->string('type')->comment('偏好类型:like=喜欢,view=浏览记录等');
+            $table->char('dedupe_key', 64)->comment('幂等键(租户+类型+身份+对象,不含scope)');
 
             $table->morphs('preferencer');      // 关联人
             $table->morphs('preferenceable');   // 关联模型
 
             $table->json('options')->nullable()->comment('选项');
+            $table->timestamp('last_occurred_at')->nullable()->comment('最后互动时间');
             $table->timestamps();
             $table->softDeletes();
+
+            $table->unique('dedupe_key', 'sn_preferences_dedupe_unique');
             $table->index('team_id');
             $table->index(['scope_type', 'scope_id']);
-            $table->index('type');
+            $table->index(['type', 'last_occurred_at']);
         });
     }
 
