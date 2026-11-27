@@ -1,346 +1,222 @@
 ## Preference 包（wsmallnews/preference）
 
-`wsmallnews/preference` 是一个多态偏好/互动追踪系统，提供点赞（like）、关注（follow）、浏览（view）三种互动类型的完整功能。命名空间根为 `Wsmallnews\Preference`，Blade 视图前缀为 `sn-preference`，配置文件为 `config/sn-preference.php`。
+命名空间根 `Wsmallnews\Preference`，Blade 视图前缀 `sn-preference`，配置 `config/sn-preference.php`。
 
-### 核心架构
+### 定位与边界
 
-通过单张 `sn_preferences` 表 + 多态关联实现三种互动类型：
+状态型互动记录：like（喜欢）、follow（关注）、view（浏览足迹）。一条记录描述「某身份 × 某主体 × 某关系」当前是否成立，**不是行为流水**。频次、停留时长、漏斗等行为分析由未来的独立扩展包在调用处自行埋点；本包不提供事件表、不预留钩子、不做匿名身份归并。
 
-- **preferencer（操作者）**：执行点赞/关注/浏览的用户或模型，必须实现 `HasSnIdentifiable` 接口
-- **preferenceable（目标）**：被操作的内容实体，必须实现 `HasSnSubject` 接口
-- **计数器**：所有操作自动维护 JSON 计数器（`counter->like_num`、`counter->follow_num`、`counter->followed_num`、`counter->view_num`），配合 support 包的 `CounterCast` 使用
+一个 `(租户, 类型, 身份, 主体)` 永远只有一行：取消 = 软删同一行，再次操作 = `restore()` 复用同一行。关注因此一直保留到用户主动取消。scope 不参与身份，`dedupe_key` 也不含 scope。
+
+跨动作、跨对象的「用户动态」不在本包实现：这张表每个关系只记当前状态和最近一次时间，撑不起动态流（重复浏览只有一行，取消的互动不出现）。需要时在新的独立扩展里做，不要给三个列表组件开「不传对象类型」的口子。
+
+### scope 跟随宿主
+
+记录上的 `scope_type` / `scope_id` 是**主体（被互动对象）写入时所在数据空间**的快照，取自主体的 `getScopeable()`，不是身份的一部分。
+
+- **写入**：`InteractionRecorder` 把 `$target->getScopeable()` 原样落到记录上，不自行推导，也不回落。
+- **主体锚定的读取**（`$post->likeRecords()`、`$post->isLikedBy()`、`:preferenceable="$post"`）：主体关系 + `scopeTenant()`，**不加 scope 条件**，页面的 `scopeSuffix` 也不生效。这是约定，不是遗漏：记录上的 `scope_*` 就是写入时主体的 scopeable 快照，能点名这个主体的记录，写入时必然在它的数据空间里，所以按主体匹配已经蕴含「同一个 scopeable」，再加 scope 条件在主体没换过分区时完全多余。两者唯一的差别出现在主体换分区之后：旧记录仍带着旧分区的快照，此时加上 `forScopeable($post->getScopeable())` 会把这些旧记录滤掉。
+- **身份锚定的读取**（`$user->likes()`、`:preferencer="$user"`）：身份没有自己的分区，要不要按分区筛由调用处决定。模型 API 一律 `scopeTenant()`，不带 scope 条件，要筛时显式 `forScopeable($pair)`；前台列表默认取页面分区，「关于人」的列表（关注 / 粉丝）传 `all-partitions` 跨分区，只有已锚定的列表可以跨分区。
+- **没有分区的主体**（用户、会员等）：由主体自己声明属于站点 base——use support 的 `SiteBaseScope`，它的 `getScopeable()` 返回绑定站点的 base，没有站点上下文时直接抛异常。本包不替它回落；同一段关系只有一行，记的是**首次写入时所在站点**的 base，取关再关注只是恢复同一行、不会改写。
+- **已知限制**：筛选读的是快照，主体换分区后旧记录仍留在原分区名下。
 
 ### 依赖的接口（来自 support 包）
 
-preference 包的 Blade 组件依赖以下两个接口获取展示数据：
-
-- `Wsmallnews\Support\Contracts\HasSnIdentifiable` — 操作者侧接口（`getSnId()`、`getSnName()`、`getSnAvatarUrl()`、`getSnEmail()`）
-- `Wsmallnews\Support\Contracts\HasSnSubject` — 目标侧接口（`getSnSubjectId()`、`getSnSubjectTitle()`、`getSnSubjectDescription()`、`getSnSubjectCoverUrl()`）
-
-User 模型可直接 use `Wsmallnews\Support\Concerns\UserIdentifiable` trait 来实现 `HasSnIdentifiable`。`HasSnSubject` 没有默认 trait，每个模型需自行实现。
+- 身份实现 `Wsmallnews\Support\Contracts\HasSnIdentifiable`（`getSnId` / `getSnName` / `getSnAvatarUrl` / `getSnEmail`）；User 可直接 use `UserIdentifiable`。
+- 主体实现 `Wsmallnews\Support\Contracts\HasSnSubject`（`getSnSubjectId` / `getSnSubjectTitle` / `getSnSubjectDescription` / `getSnSubjectCoverUrl`）。
+- 查询隔离：租户轴一律 `scopeTenant()`，分区筛选一律显式 `forScopeable($pair)`。本包不使用 `siteContext()` / `panelContext()`——它们取的是页面或组件注册所在的分区，不是宿主对象的分区。
+- 站点身份统一 `SiteContext::getAuthUser()`，本包不解析身份。
 
 ### hasLink 机制
 
-三个基础 Blade 组件（`sn-preference::components.preference`、`preferenceable`、`preferencer`）均接受 `hasLink` prop（默认 `false`）。**注意：`isLink` 已改名为 `hasLink`，旧属性名不再有效。**
+三个匿名组件 `sn-preference::components.preference` / `preferenceable` / `preferencer` 接受 `hasLink`（默认 false，`isLink` 已废弃）与 `href`（`string|Closure|null`）：
 
-三个组件均接受 `href` prop（`string|Closure|null`）用于传入跳转链接（接口契约不含链接方法，链接由调用方传入；`preference` 组件的闭包优先接收 preferenceable，缺失时接收 preferencer）：
+- `hasLink=true` 且解析出 URL → 渲染 `<a>`；`preference` 的闭包优先接收 preferenceable，缺失时接收 preferencer。
+- `hasLink=true` 但 URL 为空 → 渲染 `<div>` 并分发 Livewire 事件，由父组件处理。
+- panel 语境且未传 `href` → 自动兜底 `FilamentModelHelper::getUrl()`。
+- 链接一律由调用方注入，接口契约不含链接方法。
 
-- **`hasLink=true` 且 `href` 解析出非空 URL**：组件渲染为 `<a>` 标签，可点击跳转
-- **`hasLink=true` 但 URL 为空**：组件渲染为 `<div>`，点击时通过 `wire:click.stop` 分发 Livewire 事件（`sn-preference-preferencer-click`、`sn-preference-preferenceable-click` 或 `sn-preference-preference-click`），由父组件处理
-- **panel 语境（后台渲染）且未传 `href`**：组件自动兜底 `FilamentModelHelper::getUrl()`（后台资源链接），配合 `hasLink=true` 渲染为 `<a>`（panel 组件视图已默认 `has-link`）
-- **`hasLink=false`（默认）**：组件渲染为普通 `<div>`，无交互
+前台列表组件用 `HasCustomRoutes`：调用方注入 `:custom-routes="['detail' => '...']"`，组件经 `routeUrl('detail', $record)` 生成链接；旧的 `hrefRoute` 单值 prop 已废弃。
 
-前端 Livewire 组件（`sn-preference-components-follows/likes/views`）支持 `hrefRoute` prop（路由名字符串，如 `sn-cms.posts.show`），传入后行项以 `sn_route($hrefRoute, $record)` 生成跳转链接（Livewire 无法传闭包，故用路由名）。
-
-@verbatim
-```blade
-{{-- 可点击跳转的偏好列表项（调用方直传链接） --}}
-<x-sn-preference::preferenceable
-    :preference="$item"
-    :preferenceable="$item->preferenceable"
-    :has-link="true"
-    :href="fn ($record) => route('posts.show', $record)"
-/>
-
-{{-- 无链接，点击时分发事件 --}}
-<x-sn-preference::preferencer
-    :preference="$item"
-    :preferencer="$item->preferencer"
-    :has-link="true"
-/>
-```
-@endverbatim
-
-### Model traits（操作者侧 — Preferencer）
-
-模型必须实现 `HasSnIdentifiable` 接口后才能使用以下 traits。所有操作自动维护 JSON 计数器。
-
-#### Follower（关注）
-
-`Wsmallnews\Preference\Models\Concerns\Preferencer\Follower`：
+### 一行引入 trait
 
 @verbatim
 ```php
-use Wsmallnews\Preference\Models\Concerns\Preferencer\Follower;
+use Wsmallnews\Preference\Models\Concerns\HasPreferences;
+use Wsmallnews\Preference\Models\Concerns\ActsOnPreferences;
+use Wsmallnews\Preference\Models\Concerns\HasFullPreferences;
 
-// 核心操作
-$user->follow($post);           // 关注，返回 Preference 记录
-$user->unfollow($post);         // 取消关注，返回 bool
-$user->toggleFollow($post);     // 切换关注状态
-
-// 状态查询
-$user->isFollowing($post);          // 是否已关注
-$user->isMutualFollowed($post);     // 是否互相关注
-
-// 关联和统计
-$user->followingUsers();        // MorphToMany，我关注的用户列表
-$user->followingCount();        // 我关注的用户数量
-$user->follows();               // MorphMany 关联（type='follow'）
-
-// 批量附加关注状态
-$user->attachFollowStatus($posts);  // 为集合中的每个模型设置 has_followed 属性
+class Post extends Model { use HasPreferences; }        // 主体侧：收到的记录
+class Actor extends Model { use ActsOnPreferences; }   // 身份侧：主动产生的记录
+class Profile extends Model { use HasFullPreferences; } // 两侧都要
 ```
 @endverbatim
 
-互相关注时，系统会在 `options` JSON 列中自动写入 `followed_at` 时间戳。
+细粒度 trait 仍可单独使用：主体侧 `Likeable` / `Followable` / `Viewable`，身份侧 `Liker` / `Follower` / `Viewer`。`HasFullPreferences` 把两侧同时挂在一个模型上；两侧没有同名方法，不需要冲突消解。主体模型需要 JSON `counter` 列（配合 `CounterCast`）；身份模型一旦用到 `follow()` 也需要该列，`follow_num` 记在身份上。
 
-#### Liker（点赞）
+两侧都挂的模型是「可以被关注、点赞、浏览的身份」，还要满足主体契约：support 的 `IdentifiableSubject` 把身份自己的值转给 `HasSnSubject`，`SiteBaseScope` 给它数据空间。`App\Models\User` 与 `Wsmallnews\Member\Models\Member` 两者都用了，所以会员可以关注另一个会员。
 
-`Wsmallnews\Preference\Models\Concerns\Preferencer\Liker`：
+### 身份侧 API（Preferencer）
 
 @verbatim
 ```php
-use Wsmallnews\Preference\Models\Concerns\Preferencer\Liker;
+$user->like($post);                  // 幂等；记录与计数在同一事务
+$user->unlike($post);                // 软删同一行并减计数
+$user->toggleLike($post);
+$user->hasLiked($post);
+$user->attachLikeStatus($posts);     // 只查当前页 id
+$user->attachStatus('like', $posts); // 泛型入口
 
-// 核心操作
-$user->like($post);             // 点赞，返回 Preference 记录
-$user->unlike($post);           // 取消点赞，返回 bool
-$user->toggleLike($post);       // 切换点赞状态
+$user->follow($other);
+$user->unfollow($other);
+$user->toggleFollow($other);
+$user->isFollowing($other);
+$user->isMutualFollowed($other);
+$user->attachFollowStatus($users);
 
-// 状态查询
-$user->hasLiked($post);         // 是否已点赞
+$user->view($post);
+$user->hasViewed($post);
+$user->deleteView($post);
+$user->footprints(Post::class)->paginate(20); // 按 last_occurred_at 倒序，跨分区
+$user->footprints(Post::class, ['scope_type' => 'sn-cms::group', 'scope_id' => 0]); // 只看一个分区
+$user->attachViewStatus($posts);
+$user->clearAllViews(Post::class);            // 当前租户下全部分区
+$user->clearScopeableViews(['scope_type' => 'sn-cms::group', 'scope_id' => 0], Post::class);
 
-// 关联
-$user->likes();                 // MorphMany 关联（type='like'）
+$user->likes();   // MorphMany：我发出的记录
+$user->follows();
+$user->views();
 
-// 批量附加点赞状态
-$user->attachLikeStatus($posts);    // 为集合中的每个模型设置 has_liked 属性
+$user->likedFor(Actor::class);   // 泛型 MorphToMany，任意 HasSnIdentifiable
+$user->followingUsers();         // 快捷方式，经 ActorRegistry 解析
+$user->followingMemberCount();
 ```
 @endverbatim
 
-#### Viewer（浏览）
+`attachStatus()` 支持 Model / Collection / LazyCollection / 各类 Paginator / array，写入 `has_liked` / `has_followed` / `has_viewed`；查询按当前页 `whereIn('preferenceable_id', ...)` + `scopeTenant()`，记录只按主体 `(type, id)` 匹配（scope 快照可能过期），不再全表拉取。互关时间在 `options.followed_at`，走 Eloquent 读写，不用 `DB::raw`。
 
-`Wsmallnews\Preference\Models\Concerns\Preferencer\Viewer`：
+### 主体侧 API（Preferenceable）
 
 @verbatim
 ```php
-use Wsmallnews\Preference\Models\Concerns\Preferencer\Viewer;
+$post->markViewed($user);  // 登录：写一行并刷新 last_occurred_at
+$post->markViewed();       // 匿名：只 +view_num，不写记录
+$post->isLikedBy($user);
+$post->isFollowedBy($user);
+$post->isMutualFollowedWith($user);
+$post->isViewedBy($user);
 
-// 核心操作
-$user->view($post);             // 记录浏览，返回 Preference 记录（重复浏览时更新 updated_at）
+$post->likeRecords();      // MorphMany：收到的记录
+$post->followRecords();
+$post->viewRecords();
 
-// 状态查询
-$user->hasViewed($post);        // 是否已浏览
-
-// 删除记录
-$user->deleteView($post);       // 删除单条浏览记录
-$user->clearAllViews($type);    // 清空所有浏览记录（不限租户和 scope）
-$user->clearScopeableViews(['scope_type' => 'post', 'scope_id' => 0], $type);  // 按 scope 清空
-
-// 关联
-$user->views();                 // MorphMany 关联（type='view'）
-
-// 批量附加浏览状态
-$user->attachViewStatus($posts);    // 为集合中的每个模型设置 has_viewed 属性
+$post->likersFor(Actor::class); // 泛型 MorphToMany
+$post->userLikers();
+$post->memberFollowers();
+$post->userViewers();
+$post->userFollowerCount();
 ```
 @endverbatim
 
-### Model traits（目标侧 — Preferenceable）
+主体侧记录关联一律 `*Records()`，身份侧保留 `likes()` / `follows()` / `views()`，避免同一模型同时用两侧时 PHP trait 方法冲突。泛型入口：`likersFor` / `followersFor` / `viewersFor` / `likedFor` / `followedFor` / `viewedFor`。
 
-被操作的内容模型使用以下 traits。
+### 数据模型与唯一写入口
 
-#### Followable（被关注）
+`sn_preferences` 关键列：`type`（like/follow/view）、`dedupe_key`（SHA-256(租户+类型+身份+主体)，不含 scope，唯一索引）、`last_occurred_at`、`options`、`deleted_at`、`team_id`、`scope_type/scope_id`、双 morph。`Preference` 模型 scope：`withType()` / `withPreferencer()` / `withPreferenceable()` / `withPreferenceType()` / `latestOccurred()`。
 
-`Wsmallnews\Preference\Models\Concerns\Preferenceable\Followable`：
+所有写操作走 `Wsmallnews\Preference\Features\State\InteractionRecorder`：
+
+- `record($target, $actor, $type): Preference` —— 事务 + `withTrashed()` + `lockForUpdate()` + `restore()`，重复键冲突自动重放
+- `recordAnonymousView($target): void`
+- `remove($target, $actor, $type): bool`
+- `removeRecords(iterable $records): int` —— 面板 Action 收口
+
+模型的 `saving` 钩子会给任何直接创建的记录补 `dedupe_key`，所以测试工厂或第三方写入也受唯一约束保护。自定义模型**必须继承 `Preference`**，由 `Utils::getPreferenceModel()` fail-fast 校验。
+
+事务嵌套安全：Laravel 内层走 savepoint。Recorder 内只做数据库写，不做网络 I/O / 事件派发；调用处若包了更大的事务，把 Recorder 调用放在末段以缩短 `lockForUpdate()` 持锁时间。
+
+### 计数分为两类
+
+| 计数 | 语义 | 可否重算 |
+| --- | --- | --- |
+| `counter->like_num` | 活跃 like 行数 | 可 |
+| `counter->follow_num` / `counter->followed_num` | 活跃 follow 行数 | 可 |
+| `counter->view_num` | 含匿名的累计浏览次数 | **不可** |
+
+`php artisan sn-preference:rebuild-counters` 只重算前三者；清空足迹不减 `view_num`。计数增减统一走 `incrementJson()` 带符号增量（`decrementJson()` 含 MySQL 专有 `GREATEST`，SQLite 测试环境不支持）。
+
+### 组件与视图
+
+| 位置 | 类 | 数据空间 |
+| --- | --- | --- |
+| 前台 | `Livewire\Components\{Likes,Follows,Views}` | `ManagesPreferenceList`：主体锚定跟主体；身份列表用页面分区（`scopeSuffix`，否则站点 base） |
+| 面板 | `Filament\Pages\Preference\Components\{Likes,Follows,Views}` | `ManagesPanelPreferenceList`：主体锚定跟主体；`scopeable` 可选，只收窄身份列表 |
+| Widget | `Filament\Pages\Preference\Widgets\{Likes,Follows,Views}` | 继承 support `Filament\Widgets\Base` + `HasPanelScopeable` |
+
+两侧共用 `ShowsPreferenceRecords` 的上下文逻辑（租户规则、分区筛选、分页指纹、按 id 定位），只差分区来源：
+
+| 锚点 | 前台 | 面板 |
+| --- | --- | --- |
+| 主体 `:preferenceable="$post"` | 数据空间就是主体本身，页面分区不生效 | 数据空间就是主体本身，`scopeable` 传了也不生效 |
+| 身份 `:preferencer="$user"` | 默认页面分区（`scope-suffix="group"` = 该子分区，不传 = 站点 base）；传 `all-partitions` 跨分区 | 默认跨分区；传 `scopeable` 即收窄 |
+
+**锚点必填**：`preferencer` 与 `preferenceable` 至少传一个，都不传挂载即抛异常——没有锚点的列表等于把别人的记录列出来。两个都传不做处理，按 `preferenceable` 走。没有「列出某分区全部记录」这种列表。
+
+**两种形态的数据空间不同**：有 `preferenceable` 时是主体自己的，身份列表默认是页面分区的（身份没有自己的分区，由页面决定看哪个）。**关于人的列表要显式跨分区**（`all-partitions`）：记录留在首次关注的站点，按页面分区筛会漏掉在别的站点建立的关系。
+
+**每一行展示什么由锚点决定**：`preferencer` 列表的行是对象（文章、会员、评论都可能出现），`preferenceable` 列表的行是身份。行是对象的列表**必须**传 `subjectType` 限定对象类型，前后台一致，挂载即校验——传**模型类名**（`Post::class`），组件经 morph 映射解析别名后再比较，不接别名（别名会变，类名写错会直接报错）。`preferenceable` 列表不需要，传了也不生效，也不用按身份类型筛。
+
+**`subjectType` 与 `customRoutes` 无关**：能不能跳转详情是另一回事。`customRoutes` 可选，不传的列表就没有链接；行是身份的列表同样可以配它，例如把文章的浏览者链到各自主页。面板 Widget 用 `widgetType = preferencer` 展示某人的记录时，同样要传 `subjectType`。
+
+**前端组件不接受完整 scope pair**：分区只能经 `scopeSuffix` 由站点解析，pair 只属于面板（`HasPanelScopeable`）。行内 / 批量动作按 id 定位时限定在列表锚点内，且仅 `manageable` 开启时生效；`manageable` 已 `#[Locked]`。
+
+前台与面板组件共享 `ShowsPreferenceRecords`（列表状态、查询、空态文案、分页指纹），装配属性带 `#[Locked]`。六个列表入口视图只是一行 `@include`，实际渲染在 `livewire/components/list.blade.php` 与 `filament/pages/preference/components/list.blade.php`；差异通过 `labelKey` / `icon` / `itemAction` / `batchAction` / `showMutualBadge` 传入。列表统一按 `last_occurred_at` 倒序；删除 Action 走 `removeRecords()`，不再直接 `delete()`（会漏减计数）。视图输出一律使用转义插值语法（双花括号），禁止原样输出 HTML。
+
+面板没有 `SiteContext`：身份列表要收窄到某个分区时，由宿主页面显式传 `:scopeable="$pageOrResource::getScopeable()"`。
+
+### 配置与身份解析
 
 @verbatim
 ```php
-use Wsmallnews\Preference\Models\Concerns\Preferenceable\Followable;
-
-// 状态查询
-$post->isFollowedBy($user);         // 是否被某用户关注
-$post->isMutualFollowedWith($user); // 是否与某用户互关
-
-// 关联和统计
-$post->userFollowers();             // MorphToMany，粉丝列表（仅 User 类型）
-$post->followersCount();            // 粉丝数量
-$post->follows();                   // MorphMany 关联（type='follow'）
+'models' => ['preference' => \Wsmallnews\Preference\Models\Preference::class],
+'actor_models' => ['user' => \App\Models\User::class, 'member' => null],
+'file_directory' => 'sn/preference/',
 ```
 @endverbatim
 
-#### Likeable（被点赞）
+`Wsmallnews\Preference\Support\ActorRegistry` 解析顺序：运行时 `register()` → `actor_models` 配置 → 当前站点身份（key 等于 `auth.user_type` 时）。都拿不到抛 `PreferenceException`，提示安装包 / 配 config / 调 `register()`。**不用这些快捷方法不会报错**；composer 只 `suggest` user/member，不做 require。`config('scopeable')` 静态作用域配置已废弃；scope 一律取自宿主主体的 `getScopeable()`，不由站点派生。
 
-`Wsmallnews\Preference\Models\Concerns\Preferenceable\Likeable`：
+`Utils` 静态方法：`getConfig()` / `getModel()` / `getPreferenceModel()` / `getFileDirectory()`。未绑定的 `Preference` Facade 与空的 `Wsmallnews\Preference\Preference` 类已删除。
 
-@verbatim
-```php
-use Wsmallnews\Preference\Models\Concerns\Preferenceable\Likeable;
+### 标识约定（供未来分析包埋点对齐）
 
-// 状态查询
-$post->isLikedBy($user);        // 是否被某用户点赞
+埋点 payload 应与本包取值一致：`preferencer_type` / `preferencer_id` 用 `getMorphClass()` + `getKey()`，`preferenceable_type` / `preferenceable_id` 同理，另带 `team_id`、`scope_type` / `scope_id`。本包不消费也不存储埋点数据。
 
-// 关联
-$post->userLikers();            // MorphToMany，点赞用户列表（仅 User 类型）
-$post->likes();                 // MorphMany 关联（type='like'）
-```
-@endverbatim
-
-#### Viewable（被浏览）
-
-`Wsmallnews\Preference\Models\Concerns\Preferenceable\Viewable`：
-
-@verbatim
-```php
-use Wsmallnews\Preference\Models\Concerns\Preferenceable\Viewable;
-
-$post->view($user);             // 记录浏览（$user 为 null 时只增加计数不记录）
-$post->isViewedBy($user);       // 是否被某用户浏览过
-$post->userViewers();           // MorphToMany，浏览用户列表（仅 User 类型）
-$post->views();                 // MorphMany 关联（type='view'）
-```
-@endverbatim
-
-### Preference 模型
-
-`Wsmallnews\Preference\Models\Preference`（可通过 `config('sn-preference.models.preference')` 替换）。
-
-表 `sn_preferences` 关键字段：
-
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| `id` | bigint | 主键 |
-| `team_id` | bigint, nullable | 多租户 |
-| `scope_type` | string, nullable | 作用域类型 |
-| `scope_id` | bigint, default 0 | 作用域 ID（0 = 全局） |
-| `type` | string | 偏好类型：`'follow'`、`'like'`、`'view'` |
-| `preferencer_type` | string | 操作者多态类型 |
-| `preferencer_id` | bigint | 操作者多态 ID |
-| `preferenceable_type` | string | 目标多态类型 |
-| `preferenceable_id` | bigint | 目标多态 ID |
-| `options` | json | 额外数据（互关时存 `followed_at` 等） |
-| `created_at` / `updated_at` / `deleted_at` | timestamps | 软删除 |
-
-**查询作用域：**
-
-@verbatim
-```php
-Preference::withType('follow')              // 按 type 筛选
-    ->withPreferencer($user)                // 按操作者筛选
-    ->withPreferenceable($post)             // 按目标筛选
-    ->withPreferenceType($postOrClass);     // 按目标类型筛选
-```
-@endverbatim
-
-### Livewire 组件
-
-#### 前端组件（带管理功能）
-
-三个组件均继承 `Wsmallnews\Preference\Livewire\Components\Base`（→ `Wsmallnews\Support\Livewire\Base`，使用 `Scopeable` trait）：
-
-| 组件 | 注册名 | 功能 |
-|---|---|---|
-| `Livewire\Components\Follows` | `sn-preference-components-follows` | 关注列表，支持取消关注和批量操作 |
-| `Livewire\Components\Likes` | `sn-preference-components-likes` | 点赞列表，支持取消点赞和批量操作 |
-| `Livewire\Components\Views` | `sn-preference-components-views` | 浏览列表，支持删除和批量删除 |
-
-**通用属性和特性：**
-
-- `$preferencer` / `$preferenceable` / `$listType`（`'preferencer'`、`'preferenceable'`、默认全部）
-- 均使用 `CanPagination`（**已包含 `WithPagination`，不要重复 use**）、`HasAuth`、`HasProperties`、`CanBeContained`、`CanManage`
-- 管理模式下支持单选/全选和批量操作
-
-**使用示例：**
-
-@verbatim
-```blade
-{{-- 显示某用户的所有关注 --}}
-<livewire:sn-preference-components-follows
-    :preferencer="$user"
-    list-type="preferencer"
-    :can-manage="true"
-/>
-
-{{-- 显示某文章的所有点赞用户 --}}
-<livewire:sn-preference-components-likes
-    :preferenceable="$post"
-    list-type="preferenceable"
-/>
-```
-@endverbatim
-
-#### Filament 面板组件（只读）
-
-| 组件 | 注册名 |
-|---|---|
-| `Filament\Pages\Preference\Components\Follows` | `sn-preference-fi-follows` |
-| `Filament\Pages\Preference\Components\Likes` | `sn-preference-fi-likes` |
-| `Filament\Pages\Preference\Components\Views` | `sn-preference-fi-views` |
-
-这三个组件无管理功能，用于 Filament 面板页面中嵌入展示。
-
-#### Filament Widget 包装器
-
-`Wsmallnews\Preference\Filament\Pages\Preference\Widgets\` 下的 `Follows`、`Likes`、`Views`，接受 `$record` 和 `$widgetType`（`'preferenceable'` 或 `'preferencer'`），内部渲染对应的 Filament 面板组件。
-
-@verbatim
-```blade
-{{-- 在 Filament 页面中使用 --}}
-<x-filament-widgets::widgets>
-    @foreach ($widgets as $widget)
-        {{ $this->makeFilamentWidget($widget) }}
-    @endforeach
-</x-filament-widgets::widgets>
-```
-@endverbatim
-
-### 配置
-
-`config/sn-preference.php`：
-
-```php
-return [
-    'scopeable' => [
-        'scope_type' => 'sn-preference',  // 默认作用域类型
-        'scope_id' => 0,                  // 0 = 全局
-    ],
-    'models' => [
-        'preference' => Models\Preference::class,  // 可替换模型
-    ],
-    'file_directory' => 'sn/preference/',  // 文件存储目录
-];
-```
-
-### Utils 工具类
-
-`Wsmallnews\Preference\Support\Utils` — 全部为静态方法：
-
-| 方法 | 说明 |
-|---|---|
-| `getConfig(?string $name, $default)` | 读取 `sn-preference` 配置（dot notation） |
-| `getScopeableContext()` | 从配置创建 ScopeableContext 值对象 |
-| `getScopeable()` | 返回 `['scope_type' => '...', 'scope_id' => 0]` |
-| `getScopeType()` | 获取默认 scope_type |
-| `getScopeId()` | 获取默认 scope_id |
-| `getModel(string $name, bool $shouldException = true)` | 获取配置的模型类名，`false` 时不抛异常 |
-| `getPreferenceModel()` | `getModel('preference')` 快捷方式 |
-| `getFileDirectory(?string $type)` | 获取文件目录（自动追加日期），如 `sn/preference/image/20260527` |
-
-### 正确命名空间速查
+### 命名空间速查
 
 | 类别 | 命名空间 |
-|---|---|
-| Preference 模型 | `Wsmallnews\Preference\Models\Preference` |
-| 操作者侧 traits | `Wsmallnews\Preference\Models\Concerns\Preferencer\` |
-| 目标侧 traits | `Wsmallnews\Preference\Models\Concerns\Preferenceable\` |
-| Livewire 组件 | `Wsmallnews\Preference\Livewire\Components\` |
-| Livewire Base | `Wsmallnews\Preference\Livewire\Components\Base` |
-| Livewire Traits | `Wsmallnews\Preference\Livewire\Concerns\` |
-| Filament 页面组件 | `Wsmallnews\Preference\Filament\Pages\Preference\Components\` |
-| Filament 挂件 | `Wsmallnews\Preference\Filament\Pages\Preference\Widgets\` |
-| Utils | `Wsmallnews\Preference\Support\Utils` |
-| Facade | `Wsmallnews\Preference\Facades\Preference` |
-| 异常 | `Wsmallnews\Preference\Exceptions\` |
+| --- | --- |
+| 模型 | `Wsmallnews\Preference\Models\Preference` |
+| 聚合 trait | `Wsmallnews\Preference\Models\Concerns\{HasPreferences,ActsOnPreferences,HasFullPreferences}` |
+| 身份侧 trait | `Wsmallnews\Preference\Models\Concerns\Preferencer\` |
+| 主体侧 trait | `Wsmallnews\Preference\Models\Concerns\Preferenceable\` |
+| 写入口 | `Wsmallnews\Preference\Features\State\InteractionRecorder` |
+| 身份注册 | `Wsmallnews\Preference\Support\ActorRegistry` |
+| Utils / 异常 | `Wsmallnews\Preference\Support\Utils` / `Wsmallnews\Preference\Exceptions\` |
 
 ### 常见错误
 
-- **preferencer 模型必须实现 `HasSnIdentifiable` 接口**，否则 Blade 组件渲染会失败。User 模型可直接 use `UserIdentifiable` trait。
-- **preferenceable 模型必须实现 `HasSnSubject` 接口**，否则 Blade 组件渲染会失败。两个接口均不含跳转链接方法，只有固有展示数据。
-- **跳转链接由调用方传入**：三个 Blade 组件均通过 `href` prop（string|Closure）接收链接；未传时点击会分发 Livewire 事件，由父组件监听跳转。panel 侧由 `FilamentModelHelper::getUrl()` 统一走 `resolveResourceUrl()` 兜底。
-- **`isLink` 已改名为 `hasLink`**，旧属性名不再有效，使用 `isLink` 的代码需更新。
-- **`CanPagination` 已包含 `WithPagination`**，不要在 Livewire 组件中重复 `use WithPagination`。
-- **counter 字段使用 JSON 格式**，模型中需配合 support 包的 `CounterCast` 使用：`'counter' => CounterCast::class`。
-- **`scope_id = 0` 表示全局作用域**，不要用 `where('scope_id', 0)` 直接查询——使用模型 trait 提供的 `scopeScopeId(0)`，它内部使用 `whereIn`。
-- **preferenceable 模型必须 use 对应的 Preferenceable trait**（如 `Followable`），否则 preferencer 侧操作会抛出 `InvalidArgumentException`。
-- **`Follower::follow()` 不允许关注自己**，会抛出 `InvalidArgumentException('Cannot follow yourself.')`。
-- **`Utils` 所有方法都是静态的**，使用 `Utils::getConfig()` 而非 `(new Utils)->getConfig()`。
-- **`Utils::getModel()` 默认会抛异常**，传递 `false` 作为第二个参数以允许返回 `null`。
+- 主体侧仍写 `$post->likes()` / `$post->view($user)` —— 1.1.0 已改名为 `likeRecords()` / `markViewed()`。
+- 查询里写 `siteContext()` / `panelContext()` —— 取到的是页面 / 组件注册所在分区，与主体分区错位。主体锚定一律主体关系 + `scopeTenant()`，分区筛选显式 `forScopeable($pair)`。
+- 给前端组件传完整 scope pair —— 前端只接 `scopeSuffix`，pair 只属于面板。
+- 人际列表不传 `all-partitions` —— 「我关注的」按身份锚定、默认取页面分区，会漏掉在别的站点首次建立的关注；粉丝列表有 `preferenceable` 锚定，不受影响。
+- 列表既不传 `preferencer` 也不传 `preferenceable` —— 挂载即抛异常。个人中心的页面用 `$this->getAuthUser()` 作 `preferencer`。
+- 「我浏览过的」列表不传 `subjectType` —— 挂载即抛异常，和有没有 `customRoutes` 无关：不限定类型，文章、会员、评论会混进同一个列表。传模型类名（`Post::class`），不要传别名。
+- 给没有分区的模型（用户 / 会员）写记录 —— 模型必须先 use support 的 `SiteBaseScope` 声明属于站点 base，否则写入时报错；本包不会替它回落。
+- 直接 `Preference::create()` 后手工猜 `dedupe_key` —— 交给模型 `saving` 钩子。
+- 事务里先发通知 / 调 HTTP 再调 Recorder —— 行锁被外层事务拉长。
+- 用 `view_num` 反推活跃浏览记录数 —— 它是含匿名的累计数，与记录行数无关。
+- preferencer / preferenceable 未实现对应接口 —— 匿名组件渲染会失败。
+- 主体模型未 use 对应的主体侧 trait —— 身份侧操作抛 `InvalidArgumentException`；`Follower::follow()` 不允许关注自己。
+- `CanPagination` 已包含 `WithPagination`，不要重复 use。
+- 分区筛选用 `forScopeable($pair)`（同时套用租户规则），不要裸 `where('scope_type', ...)`，更不要前缀 LIKE——`sn-cms` 与 `sn-cms::group` 是两个分区。
