@@ -2,22 +2,19 @@
 
 namespace Wsmallnews\Preference\Livewire\Concerns;
 
-use Filament\Facades\Filament;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
-use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Wsmallnews\Preference\Exceptions\PreferenceException;
 use Wsmallnews\Preference\Models\Preference;
 use Wsmallnews\Preference\Support\Utils;
+use Wsmallnews\Support\Contracts\HasSnIdentifiable;
+use Wsmallnews\Support\Features\Site\SiteContext;
+use Wsmallnews\Support\Support\Utils as SupportUtils;
 
-/**
- * Shared list state for the frontend and panel interaction components. The
- * data space is the tenant rule; a subject or an actor must anchor the rows,
- * and a partition only ever narrows an actor's list.
- */
+/** Shared list state of the frontend and panel preference components. */
 trait ShowsPreferenceRecords
 {
     #[Locked]
@@ -39,13 +36,25 @@ trait ShowsPreferenceRecords
     #[Locked]
     public ?string $subjectType = null;
 
+    /** Heading of the empty state; null shows the translation. */
     #[Locked]
-    public Collection $records;
+    public ?string $emptyLabel = null;
+
+    /** Second line of the empty state; null shows the translation. */
+    #[Locked]
+    public ?string $emptyTipLabel = null;
+
+    /** Title of the list; null shows the translation. Not `heading`: the panel page class a panel list extends owns that name. */
+    #[Locked]
+    public ?string $listHeading = null;
 
     public function initializeList(): void
     {
-        $this->hasAuthUser() || $this->authUser(Filament::auth()->user());
-        $this->records = $this->records ?? collect([]);
+        if (! $this->hasAuthUser()) {
+            $actor = app(SiteContext::class)->actor();
+
+            $actor instanceof HasSnIdentifiable && $this->authUser($actor);
+        }
 
         $this->anchor();
         $this->effectiveSubjectType();
@@ -53,8 +62,7 @@ trait ShowsPreferenceRecords
 
     /**
      * Which object anchors the list, and so what each row is: a subject's rows
-     * are actors, an actor's rows are subjects. Derived on every call, never
-     * stored; one of the two is required, and the subject wins when both are set.
+     * are actors, an actor's rows are subjects. The subject wins when both are set.
      *
      * @throws PreferenceException
      */
@@ -67,14 +75,19 @@ trait ShowsPreferenceRecords
         };
     }
 
+    public function snHeading(): string
+    {
+        return $this->listHeading ?? __($this->labelKey('title'));
+    }
+
     public function getEmptyLabel(): ?string
     {
-        return $this->getProperty('emptyLabel', __($this->labelKey('empty_heading')));
+        return $this->emptyLabel ?? __($this->labelKey('empty_heading'));
     }
 
     public function getEmptyTipLabel(): ?string
     {
-        return $this->getProperty('emptyTipLabel', __($this->labelKey('empty_description')));
+        return $this->emptyTipLabel ?? __($this->labelKey('empty_description'));
     }
 
     #[Computed]
@@ -85,17 +98,18 @@ trait ShowsPreferenceRecords
 
     public function isManageable(): bool
     {
-        return $this->manageable && $this->anchor() === 'preferencer';
-    }
+        if (! $this->manageable || $this->anchor() !== 'preferencer') {
+            return false;
+        }
 
-    protected function getCurrents()
-    {
-        return $this->records;
+        $authUser = $this->getAuthUser();
+
+        return $authUser instanceof Model && $this->preferencer?->is($authUser);
     }
 
     protected function labelKey(string $part): string
     {
-        $suffix = $this->preferencer ? 'user' : 'subject';
+        $suffix = $this->anchor() === 'preferenceable' ? 'subject' : 'user';
 
         return "sn-preference::preference.components.{$this->listTypeKey()}_{$part}_{$suffix}";
     }
@@ -110,10 +124,11 @@ trait ShowsPreferenceRecords
         $subjectType = $this->effectiveSubjectType();
 
         return match ($this->anchor()) {
-            'preferenceable' => $this->applyContext($this->subjectQuery()->getQuery())->with(['preferencer']),
+            'preferenceable' => $this->subjectQuery()->getQuery()
+                ->with(SupportUtils::withTrashedRelations(['preferencer'])),
             'preferencer' => $this->applyContext($this->actorQuery()->getQuery())
-                ->withPreferenceType($subjectType)
-                ->with(['preferenceable']),
+                ->with(SupportUtils::withTrashedRelations(['preferenceable']))
+                ->withPreferenceType($subjectType),
         };
     }
 
@@ -131,29 +146,21 @@ trait ShowsPreferenceRecords
             : collect();
     }
 
-    /** Tenant rule, plus one partition only where the context names one. */
+    /**
+     * Data space of the list: a subject anchors its own records, which only leaves
+     * the tenant rule to apply; an actor has no data space of its own, so the page
+     * says which site partition to read.
+     */
     protected function applyContext(Builder $query): Builder
     {
-        $partition = $this->partitionScopeable();
-
-        return filled($partition) ? $query->forScopeable($partition) : $query->scopeTenant();
-    }
-
-    protected function getFingerprint(): string
-    {
-        return md5(serialize([
-            'anchor' => $this->anchor(),
-            'preferencer' => $this->preferencer?->getKey(),
-            'preferenceable' => $this->preferenceable?->getKey(),
-            'subjectType' => $this->effectiveSubjectType(),
-            'partition' => $this->partitionScopeable(),
-        ]));
+        return $this->anchor() === 'preferenceable'
+            ? $query->tenant()
+            : $query->siteContext($this->partitionFilter());
     }
 
     /**
      * Subject class in effect. Every list whose rows are subjects must name it;
-     * a list anchored on a subject ignores it, its rows being actors. Missing or
-     * not a model class is a wiring error, never an empty or mixed list.
+     * a list anchored on a subject ignores it, its rows being actors.
      *
      * @throws PreferenceException
      */
@@ -180,11 +187,11 @@ trait ShowsPreferenceRecords
         $subjectType = $this->effectiveSubjectType();
 
         return $this->applyContext(Utils::getPreferenceModel()::query())
+            ->with(SupportUtils::withTrashedRelations(['preferenceable', 'preferencer']))
             ->when($subjectType !== null, fn (Builder $query) => $query->withPreferenceType($subjectType))
             ->when($this->preferencer, fn (Builder $query) => $query->withPreferencer($this->preferencer))
             ->when($this->preferenceable, fn (Builder $query) => $query->withPreferenceable($this->preferenceable))
-            ->withType($this->listType())
-            ->with(['preferenceable', 'preferencer']);
+            ->withType($this->listType());
     }
 
     protected function subjectQuery(): MorphMany
@@ -211,10 +218,6 @@ trait ShowsPreferenceRecords
     /** Plural key of that interaction, used for the view name and the translation keys. */
     abstract protected function listTypeKey(): string;
 
-    /**
-     * Partition the list is narrowed to, or null when it is not narrowed at all.
-     *
-     * @return array{scope_type: string, scope_id: int}|null
-     */
-    abstract protected function partitionScopeable(): ?array;
+    /** Partition the list is narrowed to, or null when it is not narrowed at all. */
+    abstract protected function partitionFilter(): ?string;
 }

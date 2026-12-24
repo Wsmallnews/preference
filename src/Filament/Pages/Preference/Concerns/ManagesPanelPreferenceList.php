@@ -2,33 +2,38 @@
 
 namespace Wsmallnews\Preference\Filament\Pages\Preference\Concerns;
 
+use Livewire\Attributes\Locked;
 use Wsmallnews\Preference\Livewire\Concerns\ShowsPreferenceRecords;
 
-/** Panel list, used together with HasPanelScopeable: the pair the host passed only narrows an actor's records. */
+/** Panel list: the host page may pin a partition, which only narrows an actor's records. */
 trait ManagesPanelPreferenceList
 {
     use ShowsPreferenceRecords;
 
+    /** Partition pinned by the host page; null means every partition of the site. */
+    #[Locked]
+    public ?string $partition = null;
+
     public function getViewData(): array
     {
-        $this->records = $this->withPagination(
-            $this->getQuery()->latest('last_occurred_at'),
-            $this->getFingerprint()
-        );
+        $pagination = $this->snPaginate($this->getQuery()->latest('last_occurred_at')->latest('id'));
 
         return [
-            'paginatorLink' => $this->links,
+            'records' => $pagination->items,
+            'pagination' => $pagination,
         ];
     }
 
     /**
-     * The pair the host page passed. It narrows an actor's own records; a subject
-     * anchors its own data space and ignores it.
-     *
-     * @return array{scope_type: string, scope_id: int}|null
+     * The partition pinned by the host page. It narrows an actor's own records; a
+     * subject anchors its own data space and ignores it.
      */
-    protected function partitionScopeable(): ?array
+    protected function partitionFilter(): ?string
     {
-        return $this->anchor() === 'preferencer' ? $this->scopeable : null;
+        if ($this->anchor() !== 'preferencer' || blank($this->partition)) {
+            return null;
+        }
+
+        return $this->partition;
     }
 }

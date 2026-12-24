@@ -2,11 +2,17 @@
 
 namespace Wsmallnews\Preference\Livewire\Concerns;
 
+use Livewire\Attributes\Locked;
+
 trait CanManage
 {
     public bool $manageMode = false;
 
     public array $selected = [];
+
+    /** Ids of the rows on screen, written by the list on every render: select-all covers what is loaded. */
+    #[Locked]
+    public array $loadedIds = [];
 
     public function toggleManageMode(): void
     {
@@ -16,12 +22,10 @@ trait CanManage
 
     public function toggleSelectAll(): void
     {
-        $currentItems = $this->getCurrents();
-
-        if (count($this->selected) === $currentItems->count()) {
+        if (count($this->selected) === count($this->loadedIds)) {
             $this->selected = [];
         } else {
-            $this->selected = $currentItems->pluck('id')->toArray();
+            $this->selected = $this->loadedIds;
         }
     }
 
@@ -43,6 +47,4 @@ trait CanManage
     {
         return in_array($id, $this->selected);
     }
-
-    abstract protected function getCurrents();
 }

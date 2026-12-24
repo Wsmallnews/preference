@@ -8,6 +8,7 @@ use Filament\Actions\Contracts\HasActions;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
+use Filament\Support\Icons\Heroicon;
 use Livewire\WithoutUrlPagination;
 use Wsmallnews\Preference\Features\State\InteractionRecorder;
 use Wsmallnews\Preference\Livewire\Concerns\CanManage;
@@ -16,7 +17,6 @@ use Wsmallnews\Support\Livewire\Concerns\CanBeContained;
 use Wsmallnews\Support\Livewire\Concerns\CanPagination;
 use Wsmallnews\Support\Livewire\Concerns\HasAuth;
 use Wsmallnews\Support\Livewire\Concerns\HasCustomRoutes;
-use Wsmallnews\Support\Livewire\Concerns\HasProperties;
 
 class Views extends Base implements HasActions, HasSchemas
 {
@@ -25,7 +25,6 @@ class Views extends Base implements HasActions, HasSchemas
     use CanPagination;
     use HasAuth;
     use HasCustomRoutes;
-    use HasProperties;
     use InteractsWithActions;
     use InteractsWithSchemas;
     use ManagesPreferenceList;
@@ -40,7 +39,7 @@ class Views extends Base implements HasActions, HasSchemas
     {
         return Action::make('deleteView')
             ->label(__('sn-preference::preference.action.delete_view'))
-            ->icon('heroicon-m-trash')
+            ->icon(Heroicon::OutlinedTrash)
             ->color('danger')
             ->size('sm')
             ->link()
@@ -48,6 +47,7 @@ class Views extends Base implements HasActions, HasSchemas
             ->modalHeading(__('sn-preference::preference.action.delete_view_heading'))
             ->modalDescription(__('sn-preference::preference.action.delete_view_description'))
             ->visible(fn (): bool => $this->isManageable())
+            ->databaseTransaction()
             ->action(function (array $arguments) {
                 $record = $this->findManageableRecord($arguments['key']);
 
@@ -57,8 +57,6 @@ class Views extends Base implements HasActions, HasSchemas
                 }
 
                 app(InteractionRecorder::class)->removeRecords([$record]);
-
-                $this->records = $this->records->filter(fn ($item) => $item->id !== (int) $arguments['key']);
 
                 Notification::make()
                     ->title(__('sn-preference::preference.action.delete_view_success'))
@@ -71,15 +69,14 @@ class Views extends Base implements HasActions, HasSchemas
     {
         return Action::make('batchDelete')
             ->label(__('sn-preference::preference.action.delete_selected', ['count' => $this->getSelectedCount()]))
-            ->icon('heroicon-m-trash')
+            ->icon(Heroicon::OutlinedTrash)
             ->color('danger')
             ->requiresConfirmation()
             ->modalHeading(__('sn-preference::preference.action.batch_delete_view_heading', ['count' => $this->getSelectedCount()]))
             ->visible(fn (): bool => $this->isManageable() && $this->getSelectedCount() > 0)
+            ->databaseTransaction()
             ->action(function () {
                 app(InteractionRecorder::class)->removeRecords($this->selectedRecords());
-
-                $this->records = $this->records->filter(fn ($item) => ! in_array($item->id, $this->selected));
 
                 $count = count($this->selected);
                 $this->selected = [];

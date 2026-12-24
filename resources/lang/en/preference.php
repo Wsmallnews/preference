@@ -2,6 +2,8 @@
 
 // translations for Wsmallnews/Preference
 return [
+    'deleted' => 'Deleted',
+
     'components' => [
         // Views (浏览记录)
         'view' => 'View',
@@ -66,5 +68,14 @@ return [
         'unlike_selected' => 'Unlike (:count)',
         'batch_unlike_heading' => 'Are you sure you want to unlike :count selected items?',
         'batch_unlike_success' => ':count items unliked.',
+    ],
+
+    'button' => [
+        'like' => 'Like',
+        'liked' => 'Liked',
+        'follow' => 'Follow',
+        'following' => 'Following',
+        'login_required' => 'Please sign in first.',
+        'record_not_found' => 'The record does not exist or has been deleted.',
     ],
 ];

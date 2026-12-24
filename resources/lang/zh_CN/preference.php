@@ -2,6 +2,8 @@
 
 // translations for Wsmallnews/Preference
 return [
+    'deleted' => '已删除',
+
     'components' => [
         // Views (浏览记录)
         'view' => '浏览',
@@ -66,5 +68,14 @@ return [
         'unlike_selected' => '取消喜欢 (:count)',
         'batch_unlike_heading' => '确定要取消选中的 :count 条喜欢吗？',
         'batch_unlike_success' => '已取消选中的 :count 条喜欢。',
+    ],
+
+    'button' => [
+        'like' => '喜欢',
+        'liked' => '已喜欢',
+        'follow' => '关注',
+        'following' => '已关注',
+        'login_required' => '请先登录后再操作。',
+        'record_not_found' => '记录不存在或已删除。',
     ],
 ];

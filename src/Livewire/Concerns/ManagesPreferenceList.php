@@ -12,28 +12,28 @@ trait ManagesPreferenceList
 {
     use ShowsPreferenceRecords;
 
-    /** Span every partition of the tenant instead of the page partition. */
+    /** Span every partition of the site instead of the page partition. */
     #[Locked]
     public bool $allPartitions = false;
 
     public function render()
     {
-        $this->records = $this->withPagination(
-            $this->getQuery()->latest('last_occurred_at'),
-            $this->getFingerprint()
-        );
+        $pagination = $this->snPaginate($this->getQuery()->latest('last_occurred_at')->latest('id'));
+
+        $this->loadedIds = $pagination->items->pluck('id')->all();
 
         return view($this->listView(), [
-            'paginatorLink' => $this->links,
+            'records' => $pagination->items,
+            'pagination' => $pagination,
         ]);
     }
 
     /**
-     * @return array{scope_type: string, scope_id: int}|null
+     * A subject anchors its own data space; an actor has none, so the page says
+     * which partition to show.
      */
-    protected function partitionScopeable(): ?array
+    protected function partitionFilter(): ?string
     {
-        // A subject anchors its own data space; an actor has none, so the page says which one to show.
-        return $this->anchor() === 'preferenceable' || $this->allPartitions ? null : $this->getScopeable();
+        return $this->anchor() === 'preferenceable' || $this->allPartitions ? null : $this->partition();
     }
 }

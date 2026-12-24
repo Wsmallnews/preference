@@ -1,7 +1,7 @@
 <x-filament-widgets::widget>
     <livewire:sn-preference-fi-preference-components::follows
-        :properties="$this->getProperties()"
-        :scopeable="$scopeable"
+        :empty-label="$emptyLabel" :empty-tip-label="$emptyTipLabel"
+        :partition="$partition"
         :preferenceable="$preferenceable"
         :preferencer="$preferencer"
         :subject-type="$subjectType"
