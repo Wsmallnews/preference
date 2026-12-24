@@ -33,9 +33,9 @@ trait AttachesInteractionStatus
         $records = $ids->isEmpty()
             ? collect()
             : Utils::getPreferenceModel()::query()
+                ->tenant()
                 ->withPreferencer($this)
                 ->withType($type)
-                ->scopeTenant()
                 ->whereIn('preferenceable_id', $ids)
                 ->get()
                 ->keyBy(fn ($item) => $this->statusKey($item->preferenceable_type, $item->preferenceable_id));

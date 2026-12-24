@@ -2,7 +2,10 @@
 
 namespace Wsmallnews\Preference;
 
+use Filament\Support\Assets\AlpineComponent;
 use Filament\Support\Assets\Asset;
+use Filament\Support\Assets\Css;
+use Filament\Support\Assets\Js;
 use Filament\Support\Facades\FilamentAsset;
 use Filament\Support\Facades\FilamentIcon;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -13,11 +16,14 @@ use Spatie\LaravelPackageTools\PackageServiceProvider;
 use Wsmallnews\Preference\Commands\PreferenceInstallCommand;
 use Wsmallnews\Preference\Commands\RebuildCountersCommand;
 use Wsmallnews\Preference\Support\Utils;
+use Wsmallnews\Support\Concerns\RegistersSnConfig;
 use Wsmallnews\Support\Features\Modules\Module;
 use Wsmallnews\Support\Features\Modules\ModuleRegistry;
 
 class PreferenceServiceProvider extends PackageServiceProvider
 {
+    use RegistersSnConfig;
+
     public static string $name = 'sn-preference';
 
     public static string $viewNamespace = 'sn-preference';
@@ -26,7 +32,6 @@ class PreferenceServiceProvider extends PackageServiceProvider
     {
         $package->name(static::$name)
             ->hasCommands($this->getCommands())
-            ->hasConfigFile()
             ->hasMigrations($this->getMigrations())
             ->hasTranslations()
             ->hasViews(static::$viewNamespace);
@@ -34,6 +39,8 @@ class PreferenceServiceProvider extends PackageServiceProvider
 
     public function packageRegistered(): void
     {
+        $this->registerSnConfig();
+
         // Module identity has no panel plugin; host applications register resources.
         ModuleRegistry::register(new Module(
             id: static::$name,
@@ -44,10 +51,12 @@ class PreferenceServiceProvider extends PackageServiceProvider
 
     public function packageBooted(): void
     {
+        // 注册模型别名
         Relation::enforceMorphMap([
             'sn-preference' => Utils::getPreferenceModel(),
         ]);
 
+        // Asset Registration
         FilamentAsset::register(
             $this->getAssets(),
             $this->getAssetPackageName()
@@ -58,9 +67,11 @@ class PreferenceServiceProvider extends PackageServiceProvider
             $this->getAssetPackageName()
         );
 
+        // Icon Registration
         FilamentIcon::register($this->getIcons());
 
-        if (app()->runningInConsole()) {
+        // Handle Stubs
+        if (app()->runningInConsole() && is_dir(__DIR__ . '/../stubs/')) {
             foreach (app(Filesystem::class)->files(__DIR__ . '/../stubs/') as $file) {
                 $this->publishes([
                     $file->getRealPath() => base_path("stubs/preference/{$file->getFilename()}"),
@@ -68,10 +79,12 @@ class PreferenceServiceProvider extends PackageServiceProvider
             }
         }
 
+        // 注册 livewire 命名空间（自动发现 src/Livewire/ 下的组件）
         Livewire::addNamespace(
             namespace: 'sn-preference',
             classNamespace: 'Wsmallnews\\Preference\\Livewire'
         );
+
         Livewire::addNamespace(
             namespace: 'sn-preference-fi-preference-components',
             classNamespace: 'Wsmallnews\\Preference\\Filament\\Pages\\Preference\\Components'
@@ -83,13 +96,21 @@ class PreferenceServiceProvider extends PackageServiceProvider
         return 'wsmallnews/preference';
     }
 
-    /** @return array<Asset> */
+    /**
+     * @return array<Asset>
+     */
     protected function getAssets(): array
     {
-        return [];
+        return [
+            // AlpineComponent::make('preference', __DIR__ . '/../resources/dist/components/preference.js'),
+            // Css::make('preference-styles', __DIR__ . '/../resources/dist/preference.css'),
+            // Js::make('preference-scripts', __DIR__ . '/../resources/dist/preference.js'),
+        ];
     }
 
-    /** @return array<class-string> */
+    /**
+     * @return array<class-string>
+     */
     protected function getCommands(): array
     {
         return [
@@ -98,19 +119,33 @@ class PreferenceServiceProvider extends PackageServiceProvider
         ];
     }
 
-    /** @return array<string> */
+    /**
+     * @return array<string>
+     */
     protected function getIcons(): array
     {
         return [];
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * @return array<string>
+     */
+    protected function getRoutes(): array
+    {
+        return [];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
     protected function getScriptData(): array
     {
         return [];
     }
 
-    /** @return array<string> */
+    /**
+     * @return array<string>
+     */
     protected function getMigrations(): array
     {
         return [

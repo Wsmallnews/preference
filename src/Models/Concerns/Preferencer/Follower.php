@@ -5,10 +5,12 @@ namespace Wsmallnews\Preference\Models\Concerns\Preferencer;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use Wsmallnews\Preference\Features\State\InteractionRecorder;
 use Wsmallnews\Preference\Models\Concerns\InteractsWithActorModels;
 use Wsmallnews\Preference\Models\Concerns\Preferenceable\Followable;
+use Wsmallnews\Preference\Models\Concerns\PurgesPreferencesOnDelete;
 use Wsmallnews\Preference\Models\Preference;
 use Wsmallnews\Preference\Support\Utils;
 
@@ -16,6 +18,7 @@ trait Follower
 {
     use AttachesInteractionStatus;
     use InteractsWithActorModels;
+    use PurgesPreferencesOnDelete;
 
     public function follow(Model $preferenceable): Preference
     {
@@ -25,39 +28,57 @@ trait Follower
             throw new InvalidArgumentException('Cannot follow yourself.');
         }
 
-        $record = app(InteractionRecorder::class)->record($preferenceable, $this, InteractionRecorder::FOLLOW);
+        $write = function () use ($preferenceable): Preference {
+            $record = app(InteractionRecorder::class)->record($preferenceable, $this, InteractionRecorder::FOLLOW);
 
-        if ($this->isFollowedBackBy($preferenceable)) {
-            $this->updateFollowedAt($preferenceable, now()->toDateTimeString());
-        }
+            if ($this->isFollowedBackBy($preferenceable)) {
+                $now = now()->toDateTimeString();
+                $this->updateFollowedAt($record, $now);
 
-        return $record;
+                $other = $this->findMutualRecord($preferenceable);
+                $other && $this->updateFollowedAt($other, $now);
+            }
+
+            return $record;
+        };
+
+        return DB::transactionLevel() > 0 ? $write() : DB::transaction($write, 3);
     }
 
     public function unfollow(Model $preferenceable): bool
     {
         $this->assertFollowable($preferenceable);
 
-        $removed = app(InteractionRecorder::class)->remove($preferenceable, $this, InteractionRecorder::FOLLOW);
+        $write = function () use ($preferenceable): bool {
+            $other = $this->findMutualRecord($preferenceable);
+            $other && $this->updateFollowedAt($other, null);
 
-        if ($this->isFollowedBackBy($preferenceable)) {
-            $this->updateFollowedAt($preferenceable, null);
-        }
+            $own = $this->findFollowRecord($this, $preferenceable);
+            $own && $this->updateFollowedAt($own, null);
 
-        return $removed;
+            return app(InteractionRecorder::class)->remove($preferenceable, $this, InteractionRecorder::FOLLOW);
+        };
+
+        return DB::transactionLevel() > 0 ? $write() : DB::transaction($write, 3);
     }
 
-    public function toggleFollow(Model $preferenceable): Preference | bool
+    /** Returns whether the follow is active after toggling. */
+    public function toggleFollow(Model $preferenceable): bool
     {
-        return $this->isFollowing($preferenceable)
-            ? $this->unfollow($preferenceable)
-            : $this->follow($preferenceable);
+        if ($this->isFollowing($preferenceable)) {
+            $this->unfollow($preferenceable);
+
+            return false;
+        }
+
+        $this->follow($preferenceable);
+
+        return true;
     }
 
     public function isFollowing(Model $preferenceable): bool
     {
         return $this->follows()
-            ->scopeTenant()
             ->withPreferenceable($preferenceable)
             ->exists();
     }
@@ -67,18 +88,28 @@ trait Follower
         return $this->isFollowing($preferenceable) && $this->isFollowedBackBy($preferenceable);
     }
 
-    /** Timestamp the mutual-follow state on the other side's follow record. */
-    protected function updateFollowedAt(Model $target, ?string $followedAt): void
+    public function attachFollowStatus(&$preferenceables, ?callable $resolver = null): mixed
     {
-        $record = $target->follows()
-            ->scopeTenant()
-            ->withPreferenceable($this)
-            ->first();
+        return $this->attachStatus(InteractionRecorder::FOLLOW, $preferenceables, $resolver);
+    }
 
-        if ($record === null) {
-            return;
-        }
+    /** @param class-string<Model> $subjectModel */
+    public function followedFor(string $subjectModel): MorphToMany
+    {
+        return $this->subjectsFor($subjectModel, InteractionRecorder::FOLLOW);
+    }
 
+    /** An identity has no data space of its own: reads keep the tenant rule only. */
+    public function follows(): MorphMany
+    {
+        return $this->morphMany(Utils::getPreferenceModel(), 'preferencer')
+            ->withAttributes(['type' => InteractionRecorder::FOLLOW])
+            ->tenant();
+    }
+
+    /** Timestamp the mutual-follow state on the record that carries it. */
+    protected function updateFollowedAt(Model $record, ?string $followedAt): void
+    {
         $options = $record->options ?? [];
 
         if ($followedAt === null) {
@@ -91,41 +122,18 @@ trait Follower
         $record->save();
     }
 
-    public function attachFollowStatus(&$preferenceables, ?callable $resolver = null): mixed
+    /** The follow record from one identity to another, if it exists. */
+    protected function findFollowRecord(Model $actor, Model $target): ?Preference
     {
-        return $this->attachStatus(InteractionRecorder::FOLLOW, $preferenceables, $resolver);
+        return $actor->follows()
+            ->withPreferenceable($target)
+            ->first();
     }
 
-    /** @param class-string<Model> $actorModel */
-    public function followedFor(string $actorModel): MorphToMany
+    /** Only a target that acts itself can hold the reverse follow record. */
+    protected function findMutualRecord(Model $target): ?Preference
     {
-        return $this->subjectsFor($actorModel, InteractionRecorder::FOLLOW);
-    }
-
-    public function followingUsers(): MorphToMany
-    {
-        return $this->actorSubjects($this->actorModel('user'), InteractionRecorder::FOLLOW);
-    }
-
-    public function followingMembers(): MorphToMany
-    {
-        return $this->actorSubjects($this->actorModel('member'), InteractionRecorder::FOLLOW);
-    }
-
-    public function followingUserCount(): int
-    {
-        return $this->followingUsers()->count();
-    }
-
-    public function followingMemberCount(): int
-    {
-        return $this->followingMembers()->count();
-    }
-
-    public function follows(): MorphMany
-    {
-        return $this->morphMany(Utils::getPreferenceModel(), 'preferencer')
-            ->withAttributes(['type' => InteractionRecorder::FOLLOW]);
+        return method_exists($target, 'follows') ? $this->findFollowRecord($target, $this) : null;
     }
 
     /** Only a target that acts itself can follow back; a post never does. */

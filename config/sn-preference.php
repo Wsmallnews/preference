@@ -10,19 +10,12 @@ return [
         'preference' => Models\Preference::class,
     ],
 
-    /*
-     * Identifiable actor classes backing the convenience relations
-     * (userLikers(), memberFollowers(), ...). Null means "resolve at runtime"
-     * via ActorRegistry::register() or the site auth user. A missing class
-     * only throws when the matching convenience relation is actually used.
-     */
-    'actor_models' => [
-        'user' => null,
-        'member' => null,
-    ],
 
-    /*
-     * Base file directory, will automatically append current date (used only for filament default upload component)
+    /**
+     * Whether physically deleting a model on either side of an interaction also
+     * purges its preference records. A site plugin may override it per model via
+     * `cascade_delete.preference.{morphAlias}` in its frontend options.
      */
-    'file_directory' => 'sn/preference/',
+    'cascade_delete' => true,
+
 ];

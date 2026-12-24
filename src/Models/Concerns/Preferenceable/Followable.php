@@ -7,16 +7,17 @@ use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Wsmallnews\Preference\Features\State\InteractionRecorder;
 use Wsmallnews\Preference\Models\Concerns\InteractsWithActorModels;
+use Wsmallnews\Preference\Models\Concerns\PurgesPreferencesOnDelete;
 use Wsmallnews\Preference\Support\Utils;
 
 trait Followable
 {
     use InteractsWithActorModels;
+    use PurgesPreferencesOnDelete;
 
     public function isFollowedBy(Model $preferencer): bool
     {
         return $this->followRecords()
-            ->scopeTenant()
             ->withPreferencer($preferencer)
             ->exists();
     }
@@ -32,29 +33,11 @@ trait Followable
         return $this->actorsFor($actorModel, InteractionRecorder::FOLLOW);
     }
 
-    public function userFollowers(): MorphToMany
-    {
-        return $this->subjectActors($this->actorModel('user'), InteractionRecorder::FOLLOW);
-    }
-
-    public function memberFollowers(): MorphToMany
-    {
-        return $this->subjectActors($this->actorModel('member'), InteractionRecorder::FOLLOW);
-    }
-
-    public function userFollowerCount(): int
-    {
-        return $this->userFollowers()->count();
-    }
-
-    public function memberFollowerCount(): int
-    {
-        return $this->memberFollowers()->count();
-    }
-
+    /** The subject anchors its own records: only the tenant rule applies. */
     public function followRecords(): MorphMany
     {
         return $this->morphMany(Utils::getPreferenceModel(), 'preferenceable')
-            ->withType(InteractionRecorder::FOLLOW);
+            ->withType(InteractionRecorder::FOLLOW)
+            ->tenant();
     }
 }

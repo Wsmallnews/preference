@@ -7,16 +7,17 @@ use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Wsmallnews\Preference\Features\State\InteractionRecorder;
 use Wsmallnews\Preference\Models\Concerns\InteractsWithActorModels;
+use Wsmallnews\Preference\Models\Concerns\PurgesPreferencesOnDelete;
 use Wsmallnews\Preference\Support\Utils;
 
 trait Likeable
 {
     use InteractsWithActorModels;
+    use PurgesPreferencesOnDelete;
 
     public function isLikedBy(Model $preferencer): bool
     {
         return $this->likeRecords()
-            ->scopeTenant()
             ->withPreferencer($preferencer)
             ->exists();
     }
@@ -27,19 +28,11 @@ trait Likeable
         return $this->actorsFor($actorModel, InteractionRecorder::LIKE);
     }
 
-    public function userLikers(): MorphToMany
-    {
-        return $this->subjectActors($this->actorModel('user'), InteractionRecorder::LIKE);
-    }
-
-    public function memberLikers(): MorphToMany
-    {
-        return $this->subjectActors($this->actorModel('member'), InteractionRecorder::LIKE);
-    }
-
+    /** The subject anchors its own records: only the tenant rule applies. */
     public function likeRecords(): MorphMany
     {
         return $this->morphMany(Utils::getPreferenceModel(), 'preferenceable')
-            ->withType(InteractionRecorder::LIKE);
+            ->withType(InteractionRecorder::LIKE)
+            ->tenant();
     }
 }
