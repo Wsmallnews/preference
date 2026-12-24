@@ -66,6 +66,7 @@ class TestCase extends Orchestra
 
     protected function defineDatabaseMigrations(): void
     {
-        $this->loadMigrationsFrom(__DIR__ . '/../database/migrations');
+        $migration = include __DIR__ . '/../database/migrations/create_sn_preferences_table.php.stub';
+        $migration->up();
     }
 }
