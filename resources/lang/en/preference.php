@@ -4,6 +4,10 @@
 return [
     'deleted' => 'Deleted',
 
+    'permissions' => [
+        'group' => 'Preferences',
+    ],
+
     'components' => [
         // Views (浏览记录)
         'view' => 'View',
