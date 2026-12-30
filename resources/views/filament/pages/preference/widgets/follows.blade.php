@@ -2,6 +2,7 @@
     <livewire:sn-preference-fi-preference-components::follows
         :empty-label="$emptyLabel" :empty-tip-label="$emptyTipLabel"
         :partition="$partition"
+        :permission-partition="'main'"
         :preferenceable="$preferenceable"
         :preferencer="$preferencer"
         :subject-type="$subjectType"

@@ -10,6 +10,11 @@ trait ManagesPanelPreferenceList
 {
     use ShowsPreferenceRecords;
 
+    public static function getPermissionGroup(): string
+    {
+        return 'preference';
+    }
+
     /** Partition pinned by the host page; null means every partition of the site. */
     #[Locked]
     public ?string $partition = null;

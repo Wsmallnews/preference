@@ -5,12 +5,19 @@ namespace Wsmallnews\Preference\Filament\Pages\Preference\Widgets;
 use Illuminate\Database\Eloquent\Model;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Reactive;
+use Wsmallnews\Support\Filament\Concerns\AuthorizesPanelWidget;
 use Wsmallnews\Support\Filament\Widgets\Base;
 use Wsmallnews\Support\Livewire\Concerns\CanBeContained;
 
 class Views extends Base
 {
+    use AuthorizesPanelWidget;
     use CanBeContained;
+
+    public static function getPermissionGroup(): string
+    {
+        return 'preference';
+    }
 
     #[Reactive]
     public ?Model $record = null;

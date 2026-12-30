@@ -19,6 +19,8 @@ use Wsmallnews\Preference\Support\Utils;
 use Wsmallnews\Support\Concerns\RegistersSnConfig;
 use Wsmallnews\Support\Features\Modules\Module;
 use Wsmallnews\Support\Features\Modules\ModuleRegistry;
+use Wsmallnews\Support\Features\Permission\PermissionGroup;
+use Wsmallnews\Support\Features\Permission\PermissionRegistry;
 
 class PreferenceServiceProvider extends PackageServiceProvider
 {
@@ -55,6 +57,15 @@ class PreferenceServiceProvider extends PackageServiceProvider
         Relation::enforceMorphMap([
             'sn-preference' => Utils::getPreferenceModel(),
         ]);
+
+        $registry = $this->app->make(PermissionRegistry::class);
+
+        $registry->register(PermissionGroup::crud(
+            module: static::$name,
+            key: 'preference',
+            label: fn (): string => __('sn-preference::preference.permissions.group'),
+            abilities: ['viewAny'],
+        ));
 
         // Asset Registration
         FilamentAsset::register(
