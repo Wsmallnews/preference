@@ -58,7 +58,7 @@ class Profile extends Model { use HasFullPreferences; } // both sides
 
 The granular traits (`Likeable`, `Followable`, `Viewable`, `Liker`, `Follower`, `Viewer`) remain available on their own. `HasFullPreferences` puts both sides on one model; the actor side and the subject side share no method names, so there is nothing to resolve.
 
-A model on both sides is an identity that can be followed, liked or viewed, so it also needs the subject contract. Support's `IdentifiableSubject` maps the identity's own values onto `HasSnSubject` (its description is `null`: the email is never exposed), and the identity has no site column of its own, so its records land in the site bound at write time. `App\Models\User` and `Wsmallnews\Member\Models\Member` use both, so a member can follow another member.
+A model on both sides is an identity that can be followed, liked or viewed, so it also needs the subject contract. Support's `IdentifiableSubject` maps the identity's own values onto `HasSnSubject` (its description is `null`: the email is never exposed), and the identity has no site column of its own, so its records land in the site bound at write time. `App\Models\User` and a custom `App\Models\Member` extending the base member model use both, so a member can follow another member.
 
 Subjects need a JSON `counter` column. So do actors as soon as `follow()` is used: `follow_num` is counted on the actor. The recorder validates that both models are persisted and that the required `counter` column exists before touching the database.
 
@@ -205,7 +205,7 @@ Two frontend buttons toggle a single interaction:
 <livewire:sn-preference::components.views :preferencer="$user" :manageable="true" partition="group" :subject-type="\Wsmallnews\Cms\Models\Post::class" />
 
 {{-- the members I follow: people are not partitioned, so the list spans them all --}}
-<livewire:sn-preference::components.follows :preferencer="$member" :subject-type="\Wsmallnews\Member\Models\Member::class" all-partitions />
+<livewire:sn-preference::components.follows :preferencer="$member" :subject-type="\App\Models\Member::class" all-partitions />
 ```
 
 In a view, import the class in its `@php` block and pass `Post::class` instead of the fully qualified name.

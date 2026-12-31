@@ -41,7 +41,7 @@
             'w-8 h-8' => $compact,
         ])>
             @if (! $missing && $preferenceable->getSnSubjectCoverUrl())
-                <img class="w-full h-full object-cover" src="{{ files_url($preferenceable->getSnSubjectCoverUrl()) }}" alt="{{ $preferenceable->getSnSubjectTitle() }}" />
+                <img class="w-full h-full object-cover" src="{{ media_url($preferenceable->getSnSubjectCoverUrl()) }}" alt="{{ $preferenceable->getSnSubjectTitle() }}" />
             @else
                 <div class="sn-image-placeholder rounded-md">
                     <x-filament::icon :icon="Heroicon::OutlinedPhoto" @class(['size-5' => ! $compact, 'size-4' => $compact]) aria-hidden="true" />

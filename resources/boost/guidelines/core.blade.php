@@ -56,7 +56,7 @@ class Profile extends Model { use HasFullPreferences; } // 两侧都要
 
 **删除联动**：主体或身份模型**普通软删**时本包不做任何清理，偏好记录保留、列表仍可见（关联模型用 `SupportUtils::withTrashedRelations()` 读取并标“已删除”），已有互动仍可取消并扣减软删模型计数（`InteractionRecorder::adjustCounter()` 更新时移除 `SoftDeletingScope`）；禁止在软删主体上新增喜欢/关注/浏览，入口抛 `PreferenceException`。只有**物理删除**（无 `SoftDeletes` 模型 `delete()` 或 `SoftDeletes` 模型 `forceDelete()`）成功（`deleted` 事件）且配置开启时才本包物理清理涉及它的记录：优先读当前 preferred frontend 的 `options.cascade_delete.preference.{morphAlias}`，未配置回落 `config('sn.preference.cascade_delete')`（默认 `true`）。清理只回滚存活对端的计数：删主体回滚各身份的 `follow_num`；删身份回滚各主体的 `like_num` / `followed_num`。被删侧自己的计数随模型一起消失，不再更新。模型恢复不会带回这些记录。清理在钩子事务内执行，外层已有事务时直接参与。若物理删除时未清理 preference（事件被跳过或配置关闭），列表与足迹仍保留这些行：关联模型加载为 `null`，视图渲染“已删除”占位（无名称/标题/链接）；`removeRecords()` 软删记录时只回滚仍存在对端的计数。
 
-两侧都挂的模型是「可以被关注、点赞、浏览的身份」，还要满足主体契约：support 的 `IdentifiableSubject` 把身份自己的值转给 `HasSnSubject`。身份没有 `site` 列，记录落在首次写入时绑定的站点 + `main` 分区。`App\Models\User` 与 `Wsmallnews\Member\Models\Member` 两者都用了，所以会员可以关注另一个会员。
+两侧都挂的模型是「可以被关注、点赞、浏览的身份」，还要满足主体契约：support 的 `IdentifiableSubject` 把身份自己的值转给 `HasSnSubject`。身份没有 `site` 列，记录落在首次写入时绑定的站点 + `main` 分区。`App\Models\User` 与自定义 `App\Models\Member`（继承基础 Member 并挂 `HasFullPreferences`）两者都要满足主体契约，所以会员可以关注另一个会员。
 
 ### 身份侧 API（Preferencer）
 

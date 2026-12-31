@@ -41,7 +41,7 @@
             'w-8 h-8' => $compact,
         ])>
             @if (! $missing && $preferencer->getSnAvatarUrl())
-                <img class="w-full h-full object-cover" src="{{ files_url($preferencer->getSnAvatarUrl()) }}" alt="{{ $preferencer->getSnName() }}" />
+                <img class="w-full h-full object-cover" src="{{ media_url($preferencer->getSnAvatarUrl()) }}" alt="{{ $preferencer->getSnName() }}" />
             @else
                 <div class="sn-image-placeholder">
                     <x-filament::icon :icon="Heroicon::OutlinedUser" class="w-full h-full" aria-hidden="true" />
